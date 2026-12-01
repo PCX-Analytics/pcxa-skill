@@ -1329,11 +1329,24 @@ pcxa programs create --name "North region" --code PGM01
 pcxa notifications list --unread -f table
 pcxa notifications unread-count
 pcxa notifications mark-read 55 ; pcxa notifications mark-all-read [--project-id 7]
-pcxa needs-you list -f table                          # questions, update requests, approvals
-pcxa needs-you answer 12 --option b --note "ship it"   # a record question (kind `question`)
-pcxa needs-you answer 12 --note "not this week"        # a note alone is a valid answer
-pcxa needs-you answer 5 --option a --chat              # a channel question (kind `chat_request`)
+pcxa needs-you list [--from NAME] [--kind question|activity|chat_request] [--state open]
+                                                       # one line per item, REF = KIND:ID (ids collide across kinds)
+pcxa needs-you list -f json --fields ref,asked_by_name,age_days,ask   # flat keys; full payload without --fields
+pcxa needs-you show question:2                         # everything: context, options (numbered), note rules, answer command
+pcxa needs-you answer question:2 --option 2 --note "ship it"   # option = id, list number or label prefix
+pcxa needs-you answer question:2 --recommended         # only when the user said to take the recommendation
+pcxa needs-you answer question:2 --note-file -         # long note from stdin; a note alone is valid when allowed
+pcxa needs-you answer chat_request:5 --option a        # a channel question
 ```
+
+**Following up on review items** (`answer` writes as the user, so it is never your call):
+1. `needs-you list`, then `show REF` for each item the user cares about.
+2. Tell the user what is asked, by whom, and the options (numbered) or that it is free-text.
+3. Propose an answer, then ASK which option and what note. Never pick an option yourself unless
+   the user said to take the recommended one. An `[update]` item is acknowledged with a note.
+4. Run `answer REF ...` (`--dry-run` prints the payload); it prints the new state. An unknown option
+   lists the valid ones and sends nothing. `activity:` rows are blocked activities: not answerable here.
+   The thread behind a question is only readable for activity targets: `show` prints the command.
 
 Gotchas:
 - **`team invite` emails the invitee.** `--email` is required; preview with `--dry-run` first.

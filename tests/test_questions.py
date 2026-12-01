@@ -10,45 +10,11 @@ import pytest
 
 from pcxa._api import APIClient
 
-from test_admin import BASE, FakeClient, only_call, parser, run
+from test_admin import FakeClient, parser
 
 from pcxa._parser import build_parser
 from pcxa.commands.admin import SUB_HANDLERS
 from pcxa.commands.activities import cmd_activities_list, cmd_comments_add
-
-
-def _answer(argv):
-    return only_call(run(["needs-you", "answer", *argv]))
-
-
-def test_answer_option_and_note_post_to_the_record_question_route():
-    call = _answer(["12", "--option", "b", "--note", "ship it"])
-    assert (call["method"], call["path"]) == ("POST", f"{BASE}/api/questions/12/answer/")
-    assert call["payload"] == {"option_id": "b", "note": "ship it"}
-
-
-def test_note_alone_is_a_valid_answer():
-    assert _answer(["12", "--note", "later"])["payload"] == {"note": "later"}
-
-
-def test_channel_question_uses_the_chat_route():
-    call = _answer(["5", "--option", "a", "--chat"])
-    assert call["path"] == f"{BASE}/api/chat/requests/5/answer/"
-    assert call["payload"] == {"option_id": "a"}
-
-
-def test_answer_needs_an_option_or_a_note_and_sends_nothing(capsys):
-    client = FakeClient()
-    with pytest.raises(SystemExit):
-        run(["needs-you", "answer", "7"], client)
-    assert client.calls == []
-
-
-def test_answer_dry_run_sends_nothing():
-    client = FakeClient()
-    args = parser().parse_args(["--dry-run", "needs-you", "answer", "7", "--note", "x"])
-    SUB_HANDLERS["needs-you"]["answer"](client, args)
-    assert client.calls == []
 
 
 def test_needs_you_table_shows_a_record_question(capsys):

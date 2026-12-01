@@ -21,6 +21,7 @@ full roster management.
 import argparse
 import json
 import sys
+from datetime import datetime, timezone
 
 from pcxa._output import out_json, out_table
 
@@ -849,6 +850,53 @@ def cmd_notifications_mark_all_read(client, args):
     _show(args, data, f"Marked {data.get('updated', 0)} notifications read")
 
 
+KINDS = ("question", "chat_request", "activity", "workflow")
+
+
+def _ref(r):
+    """The unambiguous handle of a row: `question:2`, `activity:7043` (ids collide across kinds)."""
+    return f"{r.get('kind', '')}:{r.get('id', '')}"
+
+
+def _parse_ref(text, kind=None, chat=False):
+    """`question:2` / `chat_request:5` / bare `2` (a record question, or a channel one with --chat)."""
+    if ":" in str(text):
+        k, _, i = str(text).partition(":")
+    else:
+        k, i = kind or ("chat_request" if chat else "question"), str(text)
+    if k not in KINDS or not i.isdigit():
+        print(f"Bad item reference {text!r}: use KIND:ID, e.g. question:2 (kinds: {', '.join(KINDS)}).",
+              file=sys.stderr)
+        sys.exit(1)
+    return k, int(i)
+
+
+def _age(iso):
+    try:
+        then = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        days = (datetime.now(timezone.utc) - then).days
+    except ValueError:
+        return ""
+    return f"{days}d" if days >= 1 else "today"
+
+
+def _asker(r):
+    a = r.get("asked_by") or r.get("asker") or {}
+    name = a.get("display_name") or ""
+    return f"{name} (agent)" if a.get("is_agent") else name
+
+
+def _first_line(text):
+    for line in str(text or "").splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+def _target_title(r):
+    return (r.get("target") or {}).get("title") or _needs_you_where(r)
+
+
 def _needs_you_where(r):
     """Where an item lives: a record question's target, a channel, or a workflow's project."""
     if r.get("kind") == "question":
@@ -859,48 +907,260 @@ def _needs_you_where(r):
     return f"project {(r.get('submission') or {}).get('project_id', '')}"
 
 
+def _summary(r):
+    """One line that says what the item is and who wants it, for every kind."""
+    kind = r.get("kind")
+    if kind in ("chat_request", "question"):
+        tag = "[blocking] " if r.get("blocking") else ""
+        return (f"{_asker(r) or 'someone'}, {_age(r.get('created_at'))}, on {_target_title(r)[:40]}: "
+                f"{tag}{_first_line(r.get('question'))}")
+    if kind == "activity":
+        return (f"{r.get('title', '')} ({r.get('status', '')}), blocked "
+                f"{_age(r.get('since')) or 'since ?'}")
+    sub = r.get("submission") or {}
+    return f"{r.get('stage_name', '')}: {sub.get('form_name', '')} {sub.get('code', '')}".strip()
+
+
+def _needs_you_items(client):
+    return _notifications(client, "GET", "needs-you/", params={"company": client.company_id})
+
+
+def _filter_items(rows, args):
+    if args.kind:
+        rows = [r for r in rows if r.get("kind") == args.kind]
+    if args.from_name:
+        want = args.from_name.lower()
+        rows = [r for r in rows if want in _asker(r).lower()
+                or want in str((r.get("asked_by") or {}).get("agent_name") or "").lower()]
+    if args.state:
+        rows = [r for r in rows if r.get("state", "open") == args.state]
+    return rows
+
+
+def _flat(r):
+    """The server row plus flat, stable keys an LLM can read without digging into dicts."""
+    t = r.get("target") or {}
+    opts = r.get("options") or []
+    return {**r, "ref": _ref(r), "asked_by_name": _asker(r),
+            "age_days": (lambda a: 0 if a == "today" else int(a[:-1]) if a else None)(
+                _age(r.get("created_at") or r.get("since"))),
+            "target_title": t.get("title") or r.get("title") or "",
+            "ask": _first_line(r.get("question")) or r.get("title", ""),
+            "option_count": len(opts), "free_text": r.get("kind") == "question" and not opts,
+            "summary": _summary(r)}
+
+
+def _row_line(r):
+    """`question:2 | Ana (agent), 5d, on <target>: <ask> [free-text]` -- one line, no padding."""
+    extra = ""
+    if r.get("kind") in ("question", "chat_request"):
+        n = len(r.get("options") or [])
+        extra = f" [{n} options]" if n else (" [update]" if r.get("question_kind") == "update"
+                                             else " [free-text]")
+    return f"{_ref(r)} | {_summary(r)[:140]}{extra}"
+
+
 def cmd_needs_you_list(client, args):
     """Questions, update requests and workflow approvals waiting on you (humans only)."""
-    data = _notifications(client, "GET", "needs-you/", params={"company": client.company_id})
+    data = _needs_you_items(client)
+    rows = _filter_items(data.get("results", []), args)
     if args.format == "json":
-        out_json(data)
+        flat = [_flat(r) for r in rows]
+        if args.fields:
+            keep = [f.strip() for f in args.fields.split(",") if f.strip()]
+            flat = [{k: r.get(k) for k in keep} for r in flat]
+        out_json({**data, "results": flat})
         return
-    rows = []
-    for r in data.get("results", []):
-        if r.get("kind") in ("chat_request", "question"):
-            what = r.get("question", "")
-            if r.get("blocking"):
-                what = f"[blocking] {what}"
-            rec = r.get("recommended") or ""
+    if not rows:
+        print("Nothing waiting on you.")
+        return
+    for r in rows:
+        print(_row_line(r))
+    more = " More are waiting (server cap)." if data.get("has_more") else ""
+    print(f"{len(rows)} items.{more} Full item: pcxa needs-you show REF. "
+          "Answer a question: pcxa needs-you answer REF --option X|--note \"...\"")
+
+
+def _norm_options(item):
+    """Options as [{id, label, description}]; the server may send dicts or bare strings."""
+    out = []
+    for o in item.get("options") or []:
+        if isinstance(o, dict):
+            oid = str(o.get("id", o.get("value", o.get("label", ""))))
+            out.append({"id": oid, "label": str(o.get("label") or o.get("title") or oid),
+                        "description": str(o.get("description") or "")})
         else:
-            sub = r.get("submission") or {}
-            what = f"{r.get('stage_name', '')}: {sub.get('form_name', '')} {sub.get('code', '')}"
-            rec = ""
-        rows.append({"kind": r.get("kind", ""), "id": str(r.get("id", "")),
-                     "where": _needs_you_where(r)[:25], "recommended": str(rec)[:15],
-                     "what": str(what)[:60]})
-    out_table(rows, ["kind", "id", "where", "recommended", "what"])
-    if data.get("has_more"):
-        print("\n(more items waiting — the server caps this list)")
+            out.append({"id": str(o), "label": str(o), "description": ""})
+    return out
+
+
+def _fetch_item(client, kind, item_id):
+    """The full item. Record questions have a detail route; the others come from the list."""
+    row = next((r for r in _needs_you_items(client).get("results", [])
+                if r.get("kind") == kind and r.get("id") == item_id), None)
+    if kind == "question":
+        # The detail route is fresher and says can_answer, but omits question_kind (list-only).
+        url = f"{client.base_url}/api/questions/{item_id}/"
+        return {**(row or {}), **client._request("GET", url).json(), "kind": "question"}
+    if row:
+        return row
+    print(f"No {kind}:{item_id} waiting on you (already answered, or not yours).", file=sys.stderr)
+    sys.exit(1)
+
+
+def _answer_command(item, ref):
+    opts = _norm_options(item)
+    if item.get("kind") == "activity":
+        return "(an activity: unblock it with `pcxa activities update`, not `needs-you answer`)"
+    if opts:
+        base = f"pcxa needs-you answer {ref} --option <ID|NUMBER|LABEL-PREFIX>"
+        if item.get("allow_note", True):
+            base += ' [--note "..."]'
+        if item.get("recommended"):
+            base += "   (or --recommended)"
+        return base
+    if item.get("question_kind") == "update":
+        return f'pcxa needs-you answer {ref} --note "Seen, <what you did>"'
+    return f'pcxa needs-you answer {ref} --note "<your answer>"'
+
+
+def _print_options(item):
+    opts = _norm_options(item)
+    rec = str(item.get("recommended") or "")
+    if not opts:
+        print("Options: none. free-text: answer with --note")
+        return
+    print("Options:")
+    for n, o in enumerate(opts, 1):
+        mark = "  <- recommended" if rec and rec in (o["id"], o["label"]) else ""
+        desc = f" - {o['description']}" if o["description"] else ""
+        print(f"  {n}. [{o['id']}] {o['label']}{desc}{mark}")
+
+
+def cmd_needs_you_show(client, args):
+    """One item in full: question, context, asker, age, target, options, state, answer command."""
+    kind, item_id = _parse_ref(args.ref, args.kind, args.chat)
+    item = _fetch_item(client, kind, item_id)
+    item.setdefault("kind", kind)
+    if args.format == "json":
+        out_json(item)
+        return
+    ref = f"{kind}:{item_id}"
+    if kind == "activity":
+        print(f"{ref}  blocked activity: {item.get('title', '')}")
+        print(f"Status: {item.get('status', '')}   Blocked since: {item.get('since', '')} "
+              f"({_age(item.get('since'))})   WBS: {item.get('wbs_code', '')}")
+        print(f"Project: {item.get('project_name', '')} ({item.get('project_id', '')})")
+        print(f"Read it: pcxa --project-id {item.get('project_id', '')} activities get {item_id}")
+        return
+    t = item.get("target") or {}
+    what = "update request (a note acknowledges it)" if item.get("question_kind") == "update" else "question"
+    print(f"{ref}  {what}   state: {item.get('state', '')}   blocking: {'yes' if item.get('blocking') else 'no'}")
+    print(f"From: {_asker(item) or '?'}   Asked: {str(item.get('created_at', ''))[:10]} ({_age(item.get('created_at'))})")
+    if t:
+        print(f"About: {t.get('type', '')} {t.get('id', '')} \"{t.get('title', '')}\" (project {t.get('project_id', '')})")
+        if t.get("type") == "activity":
+            print(f"Thread (comment {item.get('comment_id', '')}): "
+                  f"pcxa --project-id {t.get('project_id', '')} comments list {t.get('id', '')}")
+    print(f"\nQUESTION: {item.get('question', '')}")
+    if item.get("context"):
+        print(f"\nCONTEXT:\n{item['context']}")
+    print()
+    _print_options(item)
+    allow = item.get("allow_note", True)
+    need = "required" if allow and not _norm_options(item) else "optional"
+    print("Note: " + (f"allowed ({need})" if allow else "not allowed: pick an option"))
+    if item.get("answer"):
+        print(f"\nANSWER already given: {json.dumps(item['answer'], default=str)}")
+    elif item.get("can_answer") is False:
+        print(f"\nYou cannot answer this: {item.get('answer_blocked_reason') or 'not addressed to you'}")
+    else:
+        print(f"\nAnswer with: {_answer_command(item, ref)}")
+
+
+def _pick_option(item, wanted, ref):
+    """Resolve id, list number, exact label or unique label prefix; else list the valid ones."""
+    opts = _norm_options(item)
+    w = wanted.strip()
+    hits = [o for o in opts if o["id"] == w]
+    if not hits and w.isdigit() and 1 <= int(w) <= len(opts):
+        hits = [opts[int(w) - 1]]
+    if not hits:
+        hits = [o for o in opts if o["label"].lower() == w.lower()]
+    if not hits:
+        hits = [o for o in opts if o["label"].lower().startswith(w.lower())]
+    if len(hits) == 1:
+        return hits[0]["id"]
+    why = "is ambiguous" if hits else "is not an option"
+    lines = [f"  {n}. [{o['id']}] {o['label']}" for n, o in enumerate(opts, 1)] or ["  (none: free-text)"]
+    print(f"--option {wanted!r} {why} for {ref}. Valid options:\n" + "\n".join(lines), file=sys.stderr)
+    sys.exit(1)
+
+
+def _read_note(args):
+    if args.note_file:
+        if args.note is not None:
+            print("Give --note or --note-file, not both.", file=sys.stderr)
+            sys.exit(1)
+        return sys.stdin.read() if args.note_file == "-" else open(args.note_file, encoding="utf-8").read()
+    return args.note
 
 
 def cmd_needs_you_answer(client, args):
-    """Answer a question: an option, a note, or both (a note alone is valid)."""
-    if args.option is None and args.note is None:
-        print("Give --option and/or --note.", file=sys.stderr)
+    """Answer a question: an option (id, number, label prefix), a note, or both."""
+    kind, item_id = _parse_ref(args.question_id, args.kind, args.chat)
+    ref = f"{kind}:{item_id}"
+    if kind not in ("question", "chat_request"):
+        print(f"{ref} cannot be answered here: only question and chat_request rows can.", file=sys.stderr)
+        sys.exit(1)
+    note = _read_note(args)
+    if args.option is None and note is None and not args.recommended:
+        print("Give --option, --recommended and/or --note (or --note-file).", file=sys.stderr)
+        sys.exit(1)
+    item = _fetch_item(client, kind, item_id)
+    if item.get("answer") or item.get("state") not in (None, "open"):
+        print(f"{ref} is already {item.get('state')}: nothing sent.", file=sys.stderr)
         sys.exit(1)
     payload = {}
+    if args.recommended:
+        if args.option is not None:
+            print("Give --option or --recommended, not both.", file=sys.stderr)
+            sys.exit(1)
+        if not item.get("recommended"):
+            print(f"{ref} has no recommended option: nothing sent.", file=sys.stderr)
+            sys.exit(1)
+        args.option = str(item["recommended"])
     if args.option is not None:
-        payload["option_id"] = args.option
-    if args.note is not None:
-        payload["note"] = args.note
-    route = "chat/requests" if args.chat else "questions"
+        payload["option_id"] = _pick_option(item, args.option, ref)
+    if note is not None:
+        if not item.get("allow_note", True):
+            print(f"{ref} does not allow a note: answer with --option only. Nothing sent.", file=sys.stderr)
+            sys.exit(1)
+        payload["note"] = note
+    if _norm_options(item) and "option_id" not in payload and not item.get("allow_note", True):
+        print(f"{ref} needs an option (notes alone are not accepted). Run `pcxa needs-you show {ref}`.",
+              file=sys.stderr)
+        sys.exit(1)
+    route = "chat/requests" if kind == "chat_request" else "questions"
     if args.dry_run:
-        print(f"Would ANSWER question {args.question_id} via {route}: {json.dumps(payload)}")
+        print(f"Would ANSWER {ref} via {route}: {json.dumps(payload)}")
         return
-    url = f"{client.base_url}/api/{route}/{args.question_id}/answer/"
+    url = f"{client.base_url}/api/{route}/{item_id}/answer/"
     data = client._request("POST", url, json=payload).json()
-    _show(args, data, f"Answered question {args.question_id}")
+    if args.format == "json":
+        out_json(data)
+        return
+    sent = []
+    if "option_id" in payload:
+        sent.append(f"option {payload['option_id']}")
+    if "note" in payload:
+        sent.append(f"note ({len(payload['note'])} chars)")
+    state = (data or {}).get("state")
+    try:
+        state = _fetch_item(client, kind, item_id).get("state", state)
+    except SystemExit:
+        pass  # a channel question leaves the waiting list once answered
+    print(f"Answered {ref} with {' and '.join(sent)}. State now: {state or 'unknown'}.")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1162,13 +1422,23 @@ def register_parser(sub):
     # ── needs-you ──
     g = sub.add_parser("needs-you", help="What is waiting on you: questions + workflow approvals")
     s = g.add_subparsers(dest="needs_you_command")
-    s.add_parser("list", help="List items waiting on you")
-    p = s.add_parser("answer", help="Answer a question (record question by default)")
-    p.add_argument("question_id", type=int, help="The `id` of a `question` or `chat_request` row")
-    p.add_argument("--option", help="Option id; omit to answer with a note alone")
-    p.add_argument("--note", help="Optional note (required if the question has no options)")
-    p.add_argument("--chat", action="store_true",
-                   help="The row's kind is chat_request (a channel question)")
+    p = s.add_parser("list", help="List items waiting on you (refs are KIND:ID)")
+    p.add_argument("--from", dest="from_name", help="Only items asked by this name (substring)")
+    p.add_argument("--kind", choices=KINDS, help="Only this kind of row")
+    p.add_argument("--state", help="Only this state, e.g. open")
+    p.add_argument("--fields", help="With -f json: keep only these keys, e.g. ref,asked_by_name,ask")
+    p = s.add_parser("show", help="Read one item in full: context, options, how to answer")
+    p.add_argument("ref", help="KIND:ID from `list` (e.g. question:2); a bare id means question")
+    p.add_argument("--kind", choices=KINDS, help="Kind for a bare id")
+    p.add_argument("--chat", action="store_true", help="Bare id is a chat_request")
+    p = s.add_parser("answer", help="Answer a question: option and/or note")
+    p.add_argument("question_id", metavar="ref", help="KIND:ID from `list` (a bare id means question)")
+    p.add_argument("--kind", choices=KINDS, help="Kind for a bare id")
+    p.add_argument("--option", help="Option id, its list number in `show`, or a unique label prefix")
+    p.add_argument("--recommended", action="store_true", help="Pick the question's recommended option")
+    p.add_argument("--note", help="Note text; allowed only when the question allows notes")
+    p.add_argument("--note-file", help="Read the note from this file, or - for stdin")
+    p.add_argument("--chat", action="store_true", help="Bare id is a chat_request (or use chat_request:ID)")
     _add_company_flag(s)
 
 
@@ -1228,6 +1498,7 @@ SUB_HANDLERS = {
     },
     "needs-you": {
         "list": cmd_needs_you_list,
+        "show": cmd_needs_you_show,
         "answer": cmd_needs_you_answer,
     },
 }
