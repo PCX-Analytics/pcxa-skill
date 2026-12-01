@@ -199,3 +199,23 @@ def test_chat_request_ref_uses_the_chat_route():
     row = _q(5, kind="chat_request", options=OPTS)
     srv, _ = go(["answer", "chat_request:5", "--option", "ship"], [row])
     assert srv.posts[0][1] == f"{BASE}/api/chat/requests/5/answer/"
+
+
+def test_parser_default_is_still_json_for_other_commands_and_equal_to_json():
+    from pcxa._parser import build_parser
+    assert build_parser().parse_args(["activities", "list"]).format == "json"
+    assert build_parser().parse_args(["-f", "json", "needs-you", "list"]).format == "json"
+
+
+def test_main_without_format_prints_text_not_json(monkeypatch, capsys):
+    import pcxa._main as m
+    srv = Server([_q(2)])
+    monkeypatch.setattr("sys.argv", ["pcxa", "needs-you", "list"])
+    monkeypatch.setattr(m, "load_config", lambda: {})
+    monkeypatch.setattr(m, "get_profile", lambda c, n: (n, {}))
+    monkeypatch.setattr(m, "APIClient", lambda *a, **k: srv)
+    monkeypatch.setattr(m, "resolve_ids", lambda *a, **k: None)
+    monkeypatch.setattr(m, "_check_for_update", lambda *a, **k: None)
+    m.main()
+    out = capsys.readouterr().out
+    assert out.startswith("question:2 | Ana Roe") and not out.lstrip().startswith("{")

@@ -57,6 +57,10 @@ def _add_http_timeout(p):
                    default=argparse.SUPPRESS, help=_HTTP_TIMEOUT_HELP)
 
 
+class DefaultFormat(str):
+    """The implicit `json` format: equal to "json", but `main` can tell it was not typed."""
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="pcxa",
@@ -64,7 +68,7 @@ def build_parser():
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--profile", "-p", default=None, help="Config profile")
-    parser.add_argument("--format", "-f", choices=["json", "table"], default="json", help="Output format")
+    parser.add_argument("--format", "-f", choices=["json", "table"], default=DefaultFormat("json"), help="Output format")
     parser.add_argument("--dry-run", action="store_true", help="Preview without changes")
     parser.add_argument(
         "--timeout", dest="http_timeout", type=float, default=None,
