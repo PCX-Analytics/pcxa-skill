@@ -189,6 +189,8 @@ CASES = [
     (["notifications", "mark-all-read", "--project-id", "7"],
      "POST", f"{BASE}/api/notifications/mark_all_read/", N, None, {"company": 3, "project": 7}),
     (["needs-you", "list"], "GET", f"{BASE}/api/notifications/needs-you/", N, {"company": 3}, None),
+    (["needs-you", "answer", "12", "--option", "a", "--note", "ok"],
+     "POST", f"{BASE}/api/questions/12/answer/", N, None, {"option_id": "a", "note": "ok"}),
 ]
 
 

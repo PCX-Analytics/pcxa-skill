@@ -849,26 +849,58 @@ def cmd_notifications_mark_all_read(client, args):
     _show(args, data, f"Marked {data.get('updated', 0)} notifications read")
 
 
+def _needs_you_where(r):
+    """Where an item lives: a record question's target, a channel, or a workflow's project."""
+    if r.get("kind") == "question":
+        t = r.get("target") or {}
+        return f"{t.get('type') or 'record'} {t.get('id', '')}".strip()
+    if r.get("kind") == "chat_request":
+        return (r.get("channel") or {}).get("name") or "DM"
+    return f"project {(r.get('submission') or {}).get('project_id', '')}"
+
+
 def cmd_needs_you_list(client, args):
-    """Agent input requests and workflow approvals waiting on you (humans only)."""
+    """Questions, update requests and workflow approvals waiting on you (humans only)."""
     data = _notifications(client, "GET", "needs-you/", params={"company": client.company_id})
     if args.format == "json":
         out_json(data)
         return
     rows = []
     for r in data.get("results", []):
-        if r.get("kind") == "chat_request":
+        if r.get("kind") in ("chat_request", "question"):
             what = r.get("question", "")
-            where = (r.get("channel") or {}).get("name") or "DM"
+            if r.get("blocking"):
+                what = f"[blocking] {what}"
+            rec = r.get("recommended") or ""
         else:
             sub = r.get("submission") or {}
             what = f"{r.get('stage_name', '')}: {sub.get('form_name', '')} {sub.get('code', '')}"
-            where = f"project {sub.get('project_id', '')}"
+            rec = ""
         rows.append({"kind": r.get("kind", ""), "id": str(r.get("id", "")),
-                     "where": str(where)[:25], "what": str(what)[:60]})
-    out_table(rows, ["kind", "id", "where", "what"])
+                     "where": _needs_you_where(r)[:25], "recommended": str(rec)[:15],
+                     "what": str(what)[:60]})
+    out_table(rows, ["kind", "id", "where", "recommended", "what"])
     if data.get("has_more"):
         print("\n(more items waiting — the server caps this list)")
+
+
+def cmd_needs_you_answer(client, args):
+    """Answer a question: an option, a note, or both (a note alone is valid)."""
+    if args.option is None and args.note is None:
+        print("Give --option and/or --note.", file=sys.stderr)
+        sys.exit(1)
+    payload = {}
+    if args.option is not None:
+        payload["option_id"] = args.option
+    if args.note is not None:
+        payload["note"] = args.note
+    route = "chat/requests" if args.chat else "questions"
+    if args.dry_run:
+        print(f"Would ANSWER question {args.question_id} via {route}: {json.dumps(payload)}")
+        return
+    url = f"{client.base_url}/api/{route}/{args.question_id}/answer/"
+    data = client._request("POST", url, json=payload).json()
+    _show(args, data, f"Answered question {args.question_id}")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1128,9 +1160,15 @@ def register_parser(sub):
     _add_company_flag(s)
 
     # ── needs-you ──
-    g = sub.add_parser("needs-you", help="What is waiting on you: agent questions + workflow approvals")
+    g = sub.add_parser("needs-you", help="What is waiting on you: questions + workflow approvals")
     s = g.add_subparsers(dest="needs_you_command")
     s.add_parser("list", help="List items waiting on you")
+    p = s.add_parser("answer", help="Answer a question (record question by default)")
+    p.add_argument("question_id", type=int, help="The `id` of a `question` or `chat_request` row")
+    p.add_argument("--option", help="Option id; omit to answer with a note alone")
+    p.add_argument("--note", help="Optional note (required if the question has no options)")
+    p.add_argument("--chat", action="store_true",
+                   help="The row's kind is chat_request (a channel question)")
     _add_company_flag(s)
 
 
@@ -1190,6 +1228,7 @@ SUB_HANDLERS = {
     },
     "needs-you": {
         "list": cmd_needs_you_list,
+        "answer": cmd_needs_you_answer,
     },
 }
 

@@ -1430,6 +1430,8 @@ def build_parser():
     p = comments_sub.add_parser("add", help="Add a comment to an activity")
     p.add_argument("activity_id", type=int, help="Activity ID")
     p.add_argument("--content", required=True, help="Comment text")
+    p.add_argument("--category", choices=["update", "blocker"],
+                   help="Tag the comment (questions are asked through the questions endpoint)")
 
     p = comments_sub.add_parser("delete", help="Delete a comment")
     p.add_argument("activity_id", type=int, help="Activity ID")

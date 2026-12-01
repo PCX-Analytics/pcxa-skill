@@ -620,6 +620,7 @@ pcxa progress delete 123 789                                  # manual entries o
 ```bash
 pcxa comments list 3712                                       # list comments on activity
 pcxa comments add 3712 --content "Drafting initiated..."
+pcxa comments add 3712 --content "Waiting on the permit" --category blocker   # category: update | blocker
 pcxa comments delete 3712 2952                                # delete comment by ID
 pcxa comments bulk 3712 --file comments.json                  # bulk add from JSON file
 ```
@@ -1328,7 +1329,10 @@ pcxa programs create --name "North region" --code PGM01
 pcxa notifications list --unread -f table
 pcxa notifications unread-count
 pcxa notifications mark-read 55 ; pcxa notifications mark-all-read [--project-id 7]
-pcxa needs-you list -f table
+pcxa needs-you list -f table                          # questions, update requests, approvals
+pcxa needs-you answer 12 --option b --note "ship it"   # a record question (kind `question`)
+pcxa needs-you answer 12 --note "not this week"        # a note alone is a valid answer
+pcxa needs-you answer 5 --option a --chat              # a channel question (kind `chat_request`)
 ```
 
 Gotchas:
@@ -1343,7 +1347,15 @@ Gotchas:
   Rules on a group linked to a template are read-only: unlink (`groups update 9 --template 0`) or edit the template.
 - Writes to groups, templates, team and company need project/company admin rights; a plain member gets 403.
 - `company sso` and `company security-policy` are read only here; `client_secret` is never returned.
-- `needs-you` refuses agent credentials (human logins only).
+- `needs-you` refuses agent credentials (human logins only). Questions from agents and people share
+  one shape (`question`, `options`, `recommended`, `allow_note`, `blocking`, `addressees`, `state`,
+  `answer`); `needs-you list -f json` returns it whole. The first answer wins (409 afterwards);
+  a question with `allow_note: false` still needs `--option`. Answer with `--chat` only for rows
+  whose `kind` is `chat_request`.
+- Comment `--category` is `update` or `blocker`; `question` is written only by asking through the
+  questions endpoint. Every unblock writes a "Blocker solved" comment on the server; do not add one.
+- `activities list` shows the server's `deadline` (`due_date`, else `planned_finish`) and an
+  `overdue` column from `is_overdue`; never compute overdue yourself.
 
 ## Workflows, statuses, automations, exports, extraction, saved views
 
