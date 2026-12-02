@@ -115,6 +115,7 @@ from pcxa.commands.chat import (
     cmd_chat_send,
     cmd_chat_trace,
 )
+from pcxa.commands import team_chat
 from pcxa.commands.forms import (
     cmd_fields_create,
     cmd_fields_delete,
@@ -317,6 +318,7 @@ SUB_HANDLERS = {
         "send": cmd_chat_send, "ls": cmd_chat_ls, "get": cmd_chat_get,
         "new": cmd_chat_new, "delete": cmd_chat_delete, "models": cmd_chat_models,
         "trace": cmd_chat_trace, "debug": cmd_chat_debug,
+        **team_chat.SUB_HANDLERS,
     },
     "audit": {"list": cmd_audit_list, "history": cmd_audit_history},
 }
@@ -354,7 +356,10 @@ for _module in EXTENSION_MODULES:
 def main():
     parser = build_parser()
     args = parser.parse_args()
-    if isinstance(getattr(args, "format", None), DefaultFormat) and args.command == "needs-you":
+    team_chat_command = (args.command == "chat"
+                         and getattr(args, "chat_command", None) in team_chat.TEAM_CHAT_COMMANDS)
+    if isinstance(getattr(args, "format", None), DefaultFormat) and (
+            args.command == "needs-you" or team_chat_command):
         args.format = "table"  # compact text by default for an LLM; `-f json` still works
 
     if not args.command:
