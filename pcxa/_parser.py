@@ -241,6 +241,7 @@ def build_parser():
 
     p = files_sub.add_parser("download", help="Download a file to disk")
     p.add_argument("file_id", type=int, help="File ID to download")
+    p.add_argument("--version-id", type=int, help="File version ID (default: current version)")
     p.add_argument("--output", "-o", help="Output file path (default: original filename)")
 
     p = files_sub.add_parser("upload", help="Upload file(s) or directory contents")
