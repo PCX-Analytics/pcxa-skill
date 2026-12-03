@@ -112,6 +112,7 @@ pcxa files aggregate file_type                                # group by dimensi
 pcxa files recent --limit 30
 pcxa files download FILE_ID                              # download to current dir
 pcxa files download FILE_ID -o report.pdf                # custom output path
+pcxa files download FILE_ID --version-id VERSION_ID -o report.html  # exact saved version
 pcxa files upload /path/to/file.pdf --folder 5 --title "Report" --tags "final,2026"
 pcxa files upload /path/to/dir/ --folder 5               # bulk upload all files in dir (flat)
 pcxa files sync /path/to/tree --folder 5                 # recursive mirror; creates subfolders; idempotent

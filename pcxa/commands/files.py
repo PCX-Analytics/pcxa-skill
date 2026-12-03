@@ -525,12 +525,21 @@ def cmd_files_recent(client, args):
 def cmd_files_download(client, args):
     """Download a file to disk via presigned URL."""
     file_data = client.get(f"files/{args.file_id}/")
-    current_version = file_data.get("current_version")
-    if not current_version:
+    version = file_data.get("current_version")
+    requested_id = args.version_id
+    if requested_id is not None and (version or {}).get("id") != requested_id:
+        version = next(
+            (row for row in (file_data.get("versions") or []) if row.get("id") == requested_id),
+            None,
+        )
+        if version is None:
+            print(f"File {args.file_id} has no version with ID {requested_id}.", file=sys.stderr)
+            sys.exit(1)
+    if not version:
         print(f"File {args.file_id} has no versions to download.", file=sys.stderr)
         sys.exit(1)
 
-    version_id = current_version["id"]
+    version_id = version["id"]
     dl = client.get(f"files/{args.file_id}/versions/{version_id}/presign-download/")
     presigned_url = dl.get("url")
     if not presigned_url:
@@ -540,11 +549,11 @@ def cmd_files_download(client, args):
     if args.output:
         out_path = Path(args.output)
     else:
-        meta = current_version.get("file_metadata") or {}
+        meta = version.get("file_metadata") or {}
         filename = meta.get("original_filename") or file_data.get("title", f"file_{args.file_id}")
         out_path = Path(filename)
 
-    print(f"Downloading: {file_data.get('title')} (v{current_version.get('version_number', '?')})")
+    print(f"Downloading: {file_data.get('title')} (v{version.get('version_number', '?')})")
     print(f"  Saving to: {out_path}")
 
     resp = requests.get(presigned_url, stream=True, timeout=120)
