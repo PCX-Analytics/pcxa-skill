@@ -621,6 +621,7 @@ pcxa progress delete 123 789                                  # manual entries o
 ```bash
 pcxa comments list 3712                                       # list comments on activity
 pcxa comments add 3712 --content "Drafting initiated..."
+pcxa comments add 3712 --content "Waiting on the permit" --category blocker   # category: update | blocker
 pcxa comments delete 3712 2952                                # delete comment by ID
 pcxa comments bulk 3712 --file comments.json                  # bulk add from JSON file
 ```
@@ -1329,8 +1330,24 @@ pcxa programs create --name "North region" --code PGM01
 pcxa notifications list --unread -f table
 pcxa notifications unread-count
 pcxa notifications mark-read 55 ; pcxa notifications mark-all-read [--project-id 7]
-pcxa needs-you list -f table
+pcxa needs-you list [--from NAME] [--kind question|activity|chat_request] [--state open]
+                                                       # one line per item, REF = KIND:ID (ids collide across kinds)
+pcxa needs-you list -f json --fields ref,asked_by_name,age_days,ask   # flat keys; full payload without --fields
+pcxa needs-you show question:2                         # everything: context, options (numbered), note rules, answer command
+pcxa needs-you answer question:2 --option 2 --note "ship it"   # option = id, list number or label prefix
+pcxa needs-you answer question:2 --recommended         # only when the user said to take the recommendation
+pcxa needs-you answer question:2 --note-file -         # long note from stdin; a note alone is valid when allowed
+pcxa needs-you answer chat_request:5 --option a        # a channel question
 ```
+
+**Following up on review items** (`answer` writes as the user, so it is never your call):
+1. `needs-you list`, then `show REF` for each item the user cares about.
+2. Tell the user what is asked, by whom, and the options (numbered) or that it is free-text.
+3. Propose an answer, then ASK which option and what note. Never pick an option yourself unless
+   the user said to take the recommended one. An `[update]` item is acknowledged with a note.
+4. Run `answer REF ...` (`--dry-run` prints the payload); it prints the new state. An unknown option
+   lists the valid ones and sends nothing. `activity:` rows are blocked activities: not answerable here.
+   The thread behind a question is only readable for activity targets: `show` prints the command.
 
 Gotchas:
 - **`team invite` emails the invitee.** `--email` is required; preview with `--dry-run` first.
@@ -1344,7 +1361,15 @@ Gotchas:
   Rules on a group linked to a template are read-only: unlink (`groups update 9 --template 0`) or edit the template.
 - Writes to groups, templates, team and company need project/company admin rights; a plain member gets 403.
 - `company sso` and `company security-policy` are read only here; `client_secret` is never returned.
-- `needs-you` refuses agent credentials (human logins only).
+- `needs-you` refuses agent credentials (human logins only). Questions from agents and people share
+  one shape (`question`, `options`, `recommended`, `allow_note`, `blocking`, `addressees`, `state`,
+  `answer`); `needs-you list -f json` returns it whole. The first answer wins (409 afterwards);
+  a question with `allow_note: false` still needs `--option`. Answer with `--chat` only for rows
+  whose `kind` is `chat_request`.
+- Comment `--category` is `update` or `blocker`; `question` is written only by asking through the
+  questions endpoint. Every unblock writes a "Blocker solved" comment on the server; do not add one.
+- `activities list` shows the server's `deadline` (`due_date`, else `planned_finish`) and an
+  `overdue` column from `is_overdue`; never compute overdue yourself.
 
 ## Workflows, statuses, automations, exports, extraction, saved views
 

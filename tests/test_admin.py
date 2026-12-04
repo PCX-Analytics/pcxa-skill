@@ -209,6 +209,7 @@ def test_every_registered_subcommand_is_covered():
     for argv, *_ in CASES:
         group, sub = argv[0], argv[1]
         covered.add((group, sub, argv[2] if sub in ("members", "rules", "invitations") else None))
+    covered |= {("needs-you", "show", None), ("needs-you", "answer", None)}  # test_needs_you_followup.py
     for group, subs in SUB_HANDLERS.items():
         for sub in subs:
             assert any(g == group and s == sub for g, s, _ in covered), f"{group} {sub} untested"

@@ -19,7 +19,7 @@ from pcxa._http import (
     requests,
     set_default_timeout,
 )
-from pcxa._parser import EXTENSION_MODULES, build_parser
+from pcxa._parser import EXTENSION_MODULES, DefaultFormat, build_parser
 from pcxa.commands.schedule import ACTIVITIES_HANDLERS
 from pcxa._resolve import resolve_ids
 from pcxa._update import _check_for_update, _print_update_notice
@@ -354,6 +354,8 @@ for _module in EXTENSION_MODULES:
 def main():
     parser = build_parser()
     args = parser.parse_args()
+    if isinstance(getattr(args, "format", None), DefaultFormat) and args.command == "needs-you":
+        args.format = "table"  # compact text by default for an LLM; `-f json` still works
 
     if not args.command:
         parser.print_help()
