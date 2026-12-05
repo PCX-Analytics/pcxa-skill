@@ -57,6 +57,10 @@ def _add_http_timeout(p):
                    default=argparse.SUPPRESS, help=_HTTP_TIMEOUT_HELP)
 
 
+class DefaultFormat(str):
+    """The implicit `json` format: equal to "json", but `main` can tell it was not typed."""
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="pcxa",
@@ -64,7 +68,7 @@ def build_parser():
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--profile", "-p", default=None, help="Config profile")
-    parser.add_argument("--format", "-f", choices=["json", "table"], default="json", help="Output format")
+    parser.add_argument("--format", "-f", choices=["json", "table"], default=DefaultFormat("json"), help="Output format")
     parser.add_argument("--dry-run", action="store_true", help="Preview without changes")
     parser.add_argument(
         "--timeout", dest="http_timeout", type=float, default=None,
@@ -1431,6 +1435,8 @@ def build_parser():
     p = comments_sub.add_parser("add", help="Add a comment to an activity")
     p.add_argument("activity_id", type=int, help="Activity ID")
     p.add_argument("--content", required=True, help="Comment text")
+    p.add_argument("--category", choices=["update", "blocker"],
+                   help="Tag the comment (questions are asked through the questions endpoint)")
 
     p = comments_sub.add_parser("delete", help="Delete a comment")
     p.add_argument("activity_id", type=int, help="Activity ID")

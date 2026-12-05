@@ -74,7 +74,9 @@ def _activity_row(a):
         "pct": f"{a.get('percent_complete', 0)}%",
         "priority": PRIORITY_MAP.get(a.get("priority", 0), "?"),
         "owner": str(a.get("owner_name", a.get("owner") or ""))[:12],
-        "due": str(a.get("due_date") or "")[:10],
+        # `deadline` is the server's one rule (due_date, else planned_finish); never recompute it.
+        "due": str(a.get("deadline") or a.get("due_date") or "")[:10],
+        "overdue": "yes" if a.get("is_overdue") else "",
     }
 
 
@@ -257,9 +259,9 @@ def cmd_activities_list(client, args):
         # so showing it lets the caller confirm the result rather than trust it.
         for row, a in zip(rows, results):
             row["wbs"] = str(a.get("wbs_code") or "")
-        cols = ["id", "wbs", "title", "status", "pct", "priority", "owner", "due"]
+        cols = ["id", "wbs", "title", "status", "pct", "priority", "owner", "due", "overdue"]
     else:
-        cols = ["id", "title", "status", "pct", "priority", "owner", "due"]
+        cols = ["id", "title", "status", "pct", "priority", "owner", "due", "overdue"]
     print(f"Activities: {len(rows)} of {total}\n")
     out_table(rows, cols)
 
@@ -276,7 +278,8 @@ def cmd_activities_get(client, args):
     print(f"  Priority:  {PRIORITY_MAP.get(data.get('priority', 0), '?')}")
     print(f"  Type:      {data.get('activity_type_name', data.get('activity_type') or '-')}")
     print(f"  Owner:     {data.get('owner_name', data.get('owner') or '-')}")
-    print(f"  Due:       {data.get('due_date') or '-'}")
+    print(f"  Due:       {data.get('deadline') or data.get('due_date') or '-'}"
+          f"{' (overdue)' if data.get('is_overdue') else ''}")
     ps, pf = str(data.get("planned_start") or "-")[:10], str(data.get("planned_finish") or "-")[:10]
     print(f"  Planned:   {ps} -> {pf}")
     acs, acf = str(data.get("actual_start") or "-")[:10], str(data.get("actual_finish") or "-")[:10]
@@ -794,6 +797,8 @@ def cmd_comments_list(client, args):
 
 def cmd_comments_add(client, args):
     payload = {"content": args.content}
+    if getattr(args, "category", None):
+        payload["category"] = args.category
     if args.dry_run:
         print(f"Would ADD comment on activity {args.activity_id}: {payload}")
         return
