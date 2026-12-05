@@ -1467,7 +1467,7 @@ def build_parser():
     p.add_argument("--file", required=True, help="JSON file with list of link objects")
 
     # ── chat ──
-    chat_p = sub.add_parser("chat", help="AI chat (project-scoped conversation)")
+    chat_p = sub.add_parser("chat", help="AI chat (project-scoped) and team chat (inbox/read/reply/search)")
     chat_sub = chat_p.add_subparsers(dest="chat_command")
 
     p = chat_sub.add_parser("send", help="Send a message and wait for the AI response")
@@ -1510,6 +1510,56 @@ def build_parser():
     p.add_argument("conversation_id", type=int)
 
     chat_sub.add_parser("models", help="List available AI models")
+
+    # Team chat (channels of people and agents): company-scoped, so no project is needed.
+    company_help = "Company ID (default: the profile/.pcxa company)"
+    p = chat_sub.add_parser(
+        "inbox", help="Team chat: channels with unread messages (server counts; mentions not reported yet)")
+    p.add_argument("--all", action="store_true", help="Every visible channel, read or not")
+    p.add_argument("--after", type=int, help="Resume after this channel id (the `more:` line gives it)")
+    p.add_argument("--company", type=int, help=company_help)
+    p.set_defaults(company_level=True)
+
+    p = chat_sub.add_parser(
+        "read", help="Team chat: a channel's next messages after your saved cursor, oldest first",
+        description="Prints the next window after the local cursor and saves the cursor at the last "
+                    "printed message. The server's mark_read is unreliable: it always answers "
+                    "unread_count 0, it can move your marker backward, and it joins you to a public "
+                    "channel. --mark-read therefore only marks member channels, through the last "
+                    "printed message.")
+    p.add_argument("channel", type=int, help="Channel id (from `chat inbox`)")
+    p.add_argument("--limit", type=int, default=20, help="Rows to fetch (default 20, max 200)")
+    p.add_argument("--thread", type=int, metavar="MESSAGE", help="Read this message's thread instead")
+    p.add_argument("--peek", action="store_true", help="Read without saving the cursor")
+    p.add_argument("--mark-read", dest="mark_read", action="store_true",
+                   help="Also mark the channel read on the server, through the last printed message")
+    p.add_argument("--after-seq", dest="after_seq", type=int, help="Start after this seq (paging with --peek)")
+    p.add_argument("--full", action="store_true", help="Whole bodies (default: 200 characters)")
+    p.add_argument("--company", type=int, help=company_help)
+    p.set_defaults(company_level=True)
+
+    p = chat_sub.add_parser(
+        "reply", help="Team chat: post as your login (only when the user asked for that reply)",
+        description="Sends exactly the --text (or stdin) given, after printing who, where and what. "
+                    "The post is yours: it joins you to a public channel and moves your server read "
+                    "marker. It never answers a request: use `pcxa needs-you answer`.")
+    p.add_argument("channel", type=int, help="Channel id")
+    p.add_argument("--to", type=int, metavar="MESSAGE", help="Reply in this message's thread")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--text", help="The exact message to send")
+    g.add_argument("--stdin", action="store_true", help="Read the message from stdin")
+    p.add_argument("--company", type=int, help=company_help)
+    p.set_defaults(company_level=True)
+
+    p = chat_sub.add_parser("search", help="Team chat: messages containing text, newest first")
+    p.add_argument("query", help="2 to 100 characters, case-insensitive substring")
+    p.add_argument("--project", type=int, help="Search this project's channels (default: company channels)")
+    p.add_argument("--channel", type=int, help="Only this channel")
+    p.add_argument("--limit", type=int, default=20, help="Rows (default 20, max 50)")
+    p.add_argument("--before-id", dest="before_id", type=int, help="Resume before this message id")
+    p.add_argument("--full", action="store_true", help="Whole bodies (default: 200 characters)")
+    p.add_argument("--company", type=int, help=company_help)
+    p.set_defaults(company_level=True)
 
     # ── audit (company-scoped, company admins only) ──
     audit_p = sub.add_parser(
