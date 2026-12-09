@@ -1,15 +1,19 @@
 """Authentication and profile management commands."""
 
+import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
+from pcxa._agent import KEY_FILE_ENV, AgentAuthError, AgentToken, agent_key_file
 from pcxa._config import (
     LOCAL_CONFIG_NAME,
     find_git_root,
     find_local_config,
     find_local_config_path,
     get_config_file,
+    get_profile,
     load_config,
     resolve_credentials_path,
     resolve_login_path,
@@ -492,9 +496,32 @@ def cmd_setup(args):
     print(f"  Config:  {login_path}")
 
 
+def _whoami_agent(config, args):
+    """whoami when acting as an agent credential: who the server says the key is."""
+    name, p = get_profile(config, args.profile)
+    from_env = bool((os.environ.get(KEY_FILE_ENV) or "").strip())
+    print(f"Acting as an agent credential (key file from {KEY_FILE_ENV if from_env else f'profile {name!r}'})")
+    print(f"  URL:        {p['url']}")
+    print(f"  Key file:   {p['agent_key_file']}")
+    token = AgentToken(p["url"], p["agent_key_file"])
+    try:
+        token.token()
+    except AgentAuthError as e:
+        print(f"  Credential: unusable. {e}")
+        sys.exit(1)
+    cred = token.credential
+    print(f"  Credential: {cred.get('name', '?')} (id {cred.get('id', '?')}), access {cred.get('access', '?')}")
+    print(f"  Company:    {p.get('company') or cred.get('company_id', 'not set')}")
+    print(f"  Project:    {p.get('project', 'not set')}")
+    mins = int((token.expires_in() or 0) // 60)
+    print(f"  Token:      {'cached' if token.from_cache else 'exchanged now'}, expires in ~{mins} min")
+
+
 def cmd_whoami(client, args):
     """Show current profile and auth status."""
     config = load_config()
+    if agent_key_file():
+        return _whoami_agent(config, args)
     local = find_local_config()
     profiles = config.get("profiles", {})
     if not profiles:
@@ -517,6 +544,8 @@ def cmd_whoami(client, args):
         return
 
     p = profiles[name]
+    if p.get("auth") == "agent":
+        return _whoami_agent(config, argparse.Namespace(profile=name))
 
     company = local.get("company") or p.get("company", "not set")
     project = local.get("project") or p.get("project", "not set")

@@ -23,6 +23,7 @@ import threading
 import time
 from urllib.parse import parse_qs, quote, urlparse
 
+from pcxa._agent import AgentToken
 from pcxa._config import load_config, save_config
 from pcxa._http import requests
 
@@ -87,11 +88,20 @@ class APIClient:
         # race the rotating endpoint and blacklist each other's tokens.
         self._refresh_lock = threading.Lock()
         self._last_refresh_at = 0.0
+        self.agent = None  # AgentToken when acting as an agent credential
         self._set_auth()
 
     def _set_auth(self):
         auth_mode = self.profile.get("auth", "jwt")
-        if auth_mode == "jwt":
+        if auth_mode == "agent":
+            # No network here: the key is exchanged on the first request, inside
+            # main()'s error handling (pcxa._agent).
+            if not self.profile.get("agent_key_file"):
+                print(f"Profile '{self.profile_name}' has auth 'agent' but no agent_key_file.",
+                      file=sys.stderr)
+                sys.exit(1)
+            self.agent = AgentToken(self.base_url, self.profile["agent_key_file"])
+        elif auth_mode == "jwt":
             token = self.profile.get("access_token")
             if token:
                 self.session.headers["Authorization"] = f"Bearer {token}"
@@ -196,6 +206,9 @@ class APIClient:
         refresh only happens when ``exp`` is within ``REFRESH_LEEWAY_SECONDS``,
         and that call is itself gated by the single-flight lock.
         """
+        if self.agent is not None:
+            self.session.headers["Authorization"] = f"Bearer {self.agent.token()}"
+            return
         if self.profile.get("auth", "jwt") != "jwt":
             return
         remaining = self.access_token_expires_in()
@@ -217,6 +230,11 @@ class APIClient:
             kwargs["timeout"] = self.timeout  # None → _http applies the default
         self._maybe_proactive_refresh()
         resp = self.session.request(method, url, **kwargs)
+        if resp.status_code == 401 and self.agent is not None:
+            # Token revoked or expired early: re-exchange the key once and retry.
+            stale = self.session.headers.get("Authorization", "")[len("Bearer "):]
+            self.session.headers["Authorization"] = f"Bearer {self.agent.renew(stale)}"
+            resp = self.session.request(method, url, **kwargs)
         if resp.status_code in (401, 403) and self.profile.get("auth") == "jwt":
             try:
                 body = resp.json()

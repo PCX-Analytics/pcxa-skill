@@ -74,6 +74,10 @@ Credentials resolve **folder-first**: a `.pcxa-credentials.json` found by walkin
 
 State to surface to the user on the first turn: `whoami` shows `Active profile`, `User`, `Company`, `Project` (with `(from .pcxa)` annotation when applicable), `Creds:`, and `Repo pin:`. If you ran setup steps, echo the resulting scope back ("Operating on project Acme Tower (4)") so the user can correct you before any writes.
 
+### Running as an agent identity (`PCXA_AGENT_KEY_FILE`)
+
+When `whoami` prints `Acting as an agent credential`, the CLI is not the user: it acts as the agent credential named there, through a key file set by `PCXA_AGENT_KEY_FILE` (or a profile with `"auth": "agent"`). The owner creates that key in the PCXA web app (Company settings → Agents, `/company/<companyId>/settings/agents`); it is shown once, saved by the owner in a `chmod 600` file. Never ask for the key, never print, `cat` or pass it as an argument, and never write it anywhere; if the key file is refused (wrong permissions, revoked, expired), tell the user and stop. The CLI exchanges the key for 15-minute tokens on its own. An agent credential may ask a question but never answer one: `needs-you answer` and `needs-you show question:N` are refused, so route those to the human. See the README section "Running as an agent identity".
+
 ## Project Metadata
 
 ```bash

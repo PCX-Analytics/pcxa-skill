@@ -17,6 +17,8 @@ import sys
 import threading
 from pathlib import Path
 
+from pcxa._agent import agent_key_file, as_agent_profile
+
 
 # Cross-thread serialization for credential writes. A long-running sync can
 # trigger many parallel JWT refreshes — without this, two threads could race
@@ -264,7 +266,9 @@ def get_profile(config, name=None):
                 break
     name = name or config.get("default_profile", "local")
     profile = profiles.get(name)
-    if not profile:
+    if not profile and agent_key_file():
+        profile = {}  # PCXA_AGENT_KEY_FILE alone is enough; no user profile needed
+    elif not profile:
         print(f"Profile '{name}' not found. Run: pcxa setup --help", file=sys.stderr)
         available = list(config.get("profiles", {}).keys())
         if available:
@@ -278,6 +282,10 @@ def get_profile(config, name=None):
             profile["company"] = local["company"]
         if local.get("project"):
             profile["project"] = local["project"]
+
+    key_file = agent_key_file(profile)
+    if key_file is not None:
+        profile = as_agent_profile(profile, key_file)
 
     return name, profile
 

@@ -10,6 +10,7 @@ import json
 import math
 import sys
 
+from pcxa._agent import KEY_FILE_ENV, AgentAuthError, agent_key_file
 from pcxa._api import APIClient
 from pcxa._config import get_profile, load_config
 from pcxa._http import (
@@ -361,6 +362,13 @@ def main():
         parser.print_help()
         sys.exit(0)
 
+    if args.command in ("projects", "set-project") and agent_key_file():
+        # These read the profile's user tokens directly; as an agent they would
+        # silently act as the person instead.
+        print(f"`pcxa {args.command}` acts as the signed-in user, not an agent credential. "
+              f"Unset {KEY_FILE_ENV} to run it.", file=sys.stderr)
+        sys.exit(1)
+
     if args.command in AUTH_FREE:
         try:
             if args.command == "login":
@@ -432,6 +440,9 @@ def main():
             parser.print_help()
         if isinstance(rc, int) and not isinstance(rc, bool) and rc != 0:
             sys.exit(rc)
+    except AgentAuthError as e:
+        print(f"Agent credential: {e}", file=sys.stderr)  # already redacted
+        sys.exit(1)
     except EdgeBlockedError as e:
         # Must precede the HTTPError arm — EdgeBlockedError subclasses it.
         # Printing the interstitial's HTML here reads as a permissions problem,

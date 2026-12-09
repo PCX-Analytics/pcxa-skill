@@ -144,6 +144,53 @@ Pre-0.3 installs that have global credentials at `~/.file_explorer/config.json`
 are migrated to `~/.pcxa/credentials.json` automatically on first run; the
 legacy file is left in place and can be deleted afterwards.
 
+## Running as an agent identity
+
+An automated runner should not act as a person. PCXA lets the account owner
+create an **agent credential**: a key that acts on the owner's behalf, within
+the company, projects and permissions chosen for it, and that PCXA records as
+the agent rather than the person on every write.
+
+1. **The owner creates the key in the PCXA web app**: Company settings →
+   Agents (`https://www.pcxa.app/company/<companyId>/settings/agents`) → New
+   agent credential. Choose a name, the permissions, the projects and the
+   expiry (the web app offers 90 days by default). The key
+   (`pcxa_sk_…`) is shown **once**. Staff and superuser accounts cannot hold
+   agent credentials.
+2. **Save it in a file only you can read**, without putting it on a command
+   line (it would land in shell history):
+
+   ```bash
+   install -m 600 /dev/null ~/.pcxa/agent.key
+   $EDITOR ~/.pcxa/agent.key      # paste the key, save
+   ```
+
+3. **Point the CLI at the file** and check who it acts as:
+
+   ```bash
+   export PCXA_AGENT_KEY_FILE=~/.pcxa/agent.key
+   pcxa whoami      # "Acting as an agent credential", with its name and id
+   ```
+
+   Or give a profile `"auth": "agent"` and `"agent_key_file": "<path>"` in
+   the credentials file. The environment variable wins over any profile, and
+   either way the profile's own user tokens are dropped, so a failed exchange
+   can never fall back to acting as the person. The `url` and the `.pcxa`
+   company/project pin still apply; with no company set, the credential's own
+   company is used.
+
+The CLI trades the key at `POST /api/accounts/agent-token/` for a 15-minute
+access token, caches it in `~/.cache/pcxa/agent-tokens/` (directory 0700,
+file 0600, keyed by API URL and key-file path), and trades again when it is
+about to expire or a request answers 401. The key is read from its file only
+for that exchange and is never printed, logged, cached or passed in argv; the
+CLI refuses a key file that group or others can access (`chmod 600` it).
+
+An agent credential reaches only the routes PCXA allows agents. Notably it may
+**ask** a question on an activity but never answer one, so `needs-you answer`
+and reading a question by id are refused. Revoke a key from the same settings
+page; its tokens stop working on their next request.
+
 ## Per-repo project pinning
 
 Different repos can target different PCXA projects without colliding. Drop a

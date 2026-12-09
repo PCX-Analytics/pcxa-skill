@@ -241,6 +241,11 @@ def resolve_ids(client, need_project=True):
     ``need_project=False`` is for company-scoped commands: a missing project
     is left unresolved instead of exiting on "Multiple projects".
     """
+    if not client.company_id and getattr(client, "agent", None) is not None:
+        # An agent credential belongs to one company, and agents may not list
+        # companies (the server's agent route table denies /api/companies/).
+        client.agent.token()
+        client.company_id = client.agent.credential.get("company_id")
     if client.company_id and (client.project_id or not need_project):
         return
     try:
