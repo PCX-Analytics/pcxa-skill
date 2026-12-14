@@ -949,6 +949,16 @@ def _multipart_presign_and_put(client, fp, *, folder, part_size, concurrency):
     return item
 
 
+def _claimed_size(client, size):
+    """The size a file registration reports: nothing for an agent credential.
+
+    pcxa refuses a create by an agent that names any field outside a short list
+    (403 ``AGENT_FIELD_NOT_ALLOWED``), and ``file_size_input`` is not on it. The
+    server reads the true size from storage and only logs a claim that differs.
+    """
+    return {} if getattr(client, "agent", None) is not None else {"file_size_input": size}
+
+
 def _upload_via_presign(client, fp, title, folder, tags, presign_url, create_url):
     """3-step presign flow (upload directly to storage provider).
 
@@ -989,7 +999,7 @@ def _upload_via_presign(client, fp, title, folder, tags, presign_url, create_url
         "title": title,
         "original_filename": fp.name,
         "content_type": content_type,
-        "file_size_input": file_size,
+        **_claimed_size(client, file_size),
     }
     if folder:
         payload["folder"] = folder
@@ -1029,7 +1039,7 @@ def _upload_via_multipart_presign(client, fp, title, folder, tags, *, part_size,
         "title": title,
         "original_filename": item["original_filename"],
         "content_type": item["content_type"],
-        "file_size_input": item["file_size"],
+        **_claimed_size(client, item["file_size"]),
         "storage_key": item["storage_key"],
     }
     if folder:
